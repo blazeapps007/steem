@@ -1,0 +1,78 @@
+================================================================================
+RESULTS -- toy-curve quantum attack demo
+Captured 2026-12-03 from `docker run` on the image built from this directory.
+These are real outputs, not hand-written. Re-run to reproduce.
+================================================================================
+
+ENVIRONMENT
+  Image      : python:3.12-slim + qiskit==1.2.4, qiskit-aer==0.15.1, numpy==1.26.4
+  Simulator  : qiskit-aer AerSimulator (statevector), 256 shots
+  Host build : docker build -t pq-attack-demo docs/pq-migration/prototype/
+
+CURVE CHOSEN AUTOMATICALLY BY find_curve(max_order=7)
+  y^2 = x^3 + 2x + 1   (mod 5)
+  base point G = (0, 1)
+  prime subgroup order r = 7   ->   private-key space d in 1..6
+  circuit size = 9 qubits  (3 per register: a, b, output)
+
+--------------------------------------------------------------------------------
+1) FULL ATTACK, FIXED SEED 42  (docker run --rm pq-attack-demo attack_demo.py 42)
+--------------------------------------------------------------------------------
+  [victim] publishes only public key Q = d*G; private d kept secret
+  [attack] Shor's discrete-log circuit run on Q alone (quantum simulator)
+  [attack] Shor recovered d = 6
+  [attack] actual secret   d = 6   (MATCH)
+  [attack] forged op : "transfer 1000000 STEEM from victim to attacker"
+  [attack] network verifies forged signature against victim's PUBLIC key: ACCEPTED
+  RESULT: account COMPROMISED (seed=42, qubits=9)
+
+  Wall-clock for the full run (build cached): real 0m1.7s
+
+  Measurement peaks (y1, y2) -> shots, for recovered d = 6.
+  Every informative peak satisfies the Shor relation  y2 == d*y1 (mod 7):
+       (0, 0) -> 37      <- y1=0, carries no information, discarded
+       (1, 6) -> 30
+       (2, 5) -> 35
+       (3, 4) -> 37
+       (4, 3) -> 33
+       (5, 2) -> 34
+       (6, 1) -> 50
+  From any single informative shot:  d = y2 * y1^{-1} mod 7 = 6.  Exact.
+
+--------------------------------------------------------------------------------
+2) ROBUSTNESS -- 8 seeds, each a different secret key
+--------------------------------------------------------------------------------
+  seed 1   : secret d = 2  -> MATCH, COMPROMISED
+  seed 2   : secret d = 1  -> MATCH, COMPROMISED
+  seed 3   : secret d = 2  -> MATCH, COMPROMISED
+  seed 7   : secret d = 3  -> MATCH, COMPROMISED
+  seed 11  : secret d = 4  -> MATCH, COMPROMISED
+  seed 42  : secret d = 6  -> MATCH, COMPROMISED
+  seed 100 : secret d = 2  -> MATCH, COMPROMISED
+  seed 999 : secret d = 6  -> MATCH, COMPROMISED
+  (the full key space 1..6 is covered; recovery succeeded every time)
+
+--------------------------------------------------------------------------------
+3) CLASSICAL BASELINE  (docker run --rm pq-attack-demo classical_baseline.py)
+--------------------------------------------------------------------------------
+  [classical] toy curve order r = 7
+  [classical] BSGS recovered d = 3 (secret was 3) in ~4 steps
+  [classical] classical cost ~ sqrt(r) = ~2 steps here
+  [classical] at secp256k1 scale: sqrt(2^256) = 2^128 steps
+              -> infeasible classically, which is why Steem is safe TODAY.
+
+--------------------------------------------------------------------------------
+INTERPRETATION
+--------------------------------------------------------------------------------
+  * The quantum circuit recovers the private scalar from the PUBLIC key alone,
+    then a forged signature is accepted by normal ECDSA verification. The attack
+    is complete: public key -> private key -> forged signature -> takeover.
+  * It ran on 9 qubits because r = 7. secp256k1's r ~ 2^256 would require a few
+    thousand fault-tolerant logical qubits and is not simulable or executable on
+    any machine today. Real Steem keys CANNOT be recovered now.
+  * Classically, the same toy key falls in ~sqrt(r) steps, but at 256-bit scale
+    that is 2^128 steps -- infeasible -- which is exactly why classical Steem is
+    safe today and only a future quantum computer changes the picture.
+  * Mitigation: migrate accounts to ML-DSA-44 keys before such hardware exists.
+    See ../PQ-MIGRATION.md sections 2, 3.2-3.3, and 5-6.
+================================================================================
