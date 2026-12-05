@@ -1,59 +1,120 @@
-# One Day a Quantum Computer Will Break Every Steem Key. Here's How We Move Everyone to Safety First.
+# ML-DSA-44 vs Falcon-512 vs ML-DSA-65: Which Post-Quantum Signature Should Steem Use?
 
-*The math is settled, every Steem public key is already exposed, and the migration has to be finished before the Tech arrives. This report lays out exactly what breaks, how every account and witness moves across, what it costs node operators, and what can't be saved — read straight from the Steem source, with a working proof-of-concept of the attack.*
-
----
-
-> **Why this post is an abstract.** The full report is ~80 KB of text. A Steem post is a `comment` operation inside a transaction, and **a transaction has to fit inside one block** — and mainnet's `maximum_block_size` is **65,536 bytes** today (frontends cap the body at ~65,280). An 80 KB body makes a transaction no witness can include in a 64 KiB block, so the chain itself rejects it; the web editor and `cli_wallet` hit the exact same wall. (That is a live demonstration of the very block-size limit the report argues must be raised — see §4.3.) So this post carries the **Summary**, and the complete report is linked at the bottom.
+*A companion to the full Steem post-quantum migration report. Short version: for signing Steem transactions today, **ML-DSA-44 wins** — not because it is the smallest or the strongest, but because it is the only one of the three that is standardized, implemented in the libraries Steem already links, and safe to build in constant time. Here is the full reasoning, with the numbers measured against live Steem traffic.*
 
 ---
 
-## Summary
+## The three contenders
 
-**Verdict: feasible, with no forced cutover.**
-- Every existing account can move to PQ (post-quantum) keys using operations that already exist.
-- Accounts that never move keep working exactly as they do today.
-- The work is mostly in one place: replacing *public-key recovery*, which ML-DSA cannot do, with explicit key checking.
-- The costs are bigger transactions, faster block-log growth, a witness vote to raise the block size, and retuning resource credits (RC). They are manageable at Steem's current traffic.
+All three are lattice signature schemes picked by NIST's post-quantum competition. They do the same job — sign a transaction so a quantum computer can't forge it — but they trade size, speed, security margin and implementation safety very differently.
 
-**Recommended approach: "commitment keys", in five points.**
-1. A PQ key is stored on chain as a **33-byte commitment**: one tag byte plus `sha256(ML-DSA public key)`. That is the same size and type as today's `public_key_type`. Authorities, operations, chain state and account lookups keep their format, and classical and PQ keys can be mixed in one authority.
-2. A PQ signature travels in a new **transaction extension** as (public key, signature). The node verifies it, turns it into the commitment, and hands it to the unchanged authority-checking code.
-3. A user migrates by sending an ordinary `account_update` / `account_update2`, signed with their current key, that puts PQ commitments into owner/active/posting/memo. Password users derive the PQ keys from **the same master password**, so there is nothing new to back up.
-4. Witnesses register a full PQ public key once. Their blocks then carry a PQ signature in a block-header extension.
-5. **No sunset of classical keys.** An optional "Q-day contingency" hardfork is designed and kept ready, but activating it is a community decision.
+- **ML-DSA-44** (FIPS 204, formerly Dilithium-2) — the smallest ML-DSA parameter set. NIST security level 2.
+- **Falcon-512** (FN-DSA, FIPS 206, formerly Falcon) — the smallest signatures of the three, but the hardest to implement safely. NIST security level 1.
+- **ML-DSA-65** (FIPS 204, formerly Dilithium-3) — the conservative, higher-margin ML-DSA set. NIST security level 3.
 
-**What changes for whom:**
+The question "which is better" has no single answer — it depends on whether you optimise for **bytes on the chain**, **security margin**, or **safe, available implementations**. For a live blockchain all three matter, so this post weighs each.
 
-| Aspect | Today | After the PQ hardfork | Who is affected |
+---
+
+## The one table that decides it
+
+Sizes are from the FIPS standards [published]. The Steem-specific rows are computed in the full report against a 24-hour live-chain measurement (average transaction 423 B, ~55,950 tx/day, 1.026 signatures/tx).
+
+| | **Falcon-512** | **ML-DSA-44** ✅ | **ML-DSA-65** |
 |---|---|---|---|
-| Public key on chain | 33-byte compressed secp256k1 point, shown as `STM…` | Same 33-byte slot holds either a classical key or a PQ commitment, shown as e.g. `STQ…` | Wallets, explorers, SDKs (new string prefix) |
-| Signature | 65-byte compact ECDSA; the key is recovered from it | Classical as before, **or** 1,312-byte public key + 2,420-byte signature in a tx extension | Everyone who signs or parses transactions |
-| Average transaction size | 423 B (measured, 24 h) | ≈4,191 B if everyone is PQ (×9.9); a vote goes from 157 B to ≈3,831 B (×24) | Nodes, RC, APIs |
-| Block header | ≈127 B | ≈2,551 B for PQ witnesses | Nodes, P2P, light clients |
-| Block id / tx id / merkle root | sha224 / sha256 / sha256 tree, all truncated to 160 bits | **Same formulas and formats.** PQ signatures are excluded from the tx id and from the signed digest | Nothing breaks |
-| Max block size | 65,536 B, voted by witnesses | Needs to be ≥256 KiB (witness vote, no code change) | Witnesses |
-| Block-log growth | ≈27 MB/day | ≈308 MB/day if everyone is PQ (≈112 GB/year) | Node operators (disk) |
-| Chain state (RAM) | — | No growth for keys. A few KB for witness PQ keys | — |
-| Memo encryption | ECDH + AES, wallet only | ML-KEM-768 + AES. Maximum encrypted memo length drops from ≈1,400 to ≈315 characters unless the memo limit is raised | Wallets |
-| P2P handshake | ECDH + ECDSA node identity | ML-KEM + ML-DSA (outside consensus, separate rollout) | Node software |
-| Password → key | `sha256(account‖role‖password)` | Plus HKDF(password, account, role) → 32-byte ML-DSA seed | Wallets |
-| Accounts that never migrate | — | Keep working unchanged. **Exposed once a quantum attacker exists** | Dormant and unaware users |
+| NIST security level | 1 (≈ AES-128) | **2 (≈ SHA-256 collision)** | 3 (≈ AES-192) |
+| Public key | 897 B | 1,312 B | 1,952 B |
+| Signature | **666 B** | 2,420 B | 3,309 B |
+| On the wire (key + sig) | **1,563 B** | 3,732 B | 5,261 B |
+| Added per transaction (live avg) | **+1,544 B** | +3,769 B | +5,338 B |
+| Average PQ transaction | **1,967 B** | 4,191 B | 5,761 B |
+| Transactions per 256 KiB block | **~132** | ~61 | ~44 |
+| Block-log growth, all-PQ | **133 MB/day (49 GB/yr)** | 308 MB/day (112 GB/yr) | 421 MB/day (154 GB/yr) |
+| Verify time | **~15–40 µs** | ~20–60 µs | ~224 µs (measured) |
+| Sign time | ~100–300 µs | ~50–200 µs | ~814 µs (measured) |
+| **Standardized?** | ❌ FIPS 206 **draft, not final** | ✅ **FIPS 204 (final, Aug 2024)** | ✅ FIPS 204 (final, Aug 2024) |
+| In OpenSSL 3.5 / AWS-LC? | ❌ No | ✅ **Yes** | ✅ Yes |
+| Safe in constant time? | ❌ Hard (float side channels) | ✅ **Yes** | ✅ Yes |
 
-**Biggest risks:**
-- Accounts that have not migrated when a quantum computer appears cannot be protected by cryptography.
-- Encrypted memos already on chain will become readable.
-- Wallets, Keychain and exchanges must be upgraded.
-- The witness vote on block size and the RC retune must be coordinated with the hardfork.
+On pure size Falcon wins by a mile. On the rows that decide whether you can **ship it safely in 2026**, ML-DSA-44 wins. Those bottom three rows are why this is not close.
 
-**The threat is demonstrated, not just asserted.** A working prototype runs Shor's algorithm on a quantum simulator against a *toy-scale* elliptic curve: starting from the public key alone, it recovers the private key, forges a transaction signature, and the signature verifies against the victim's public key — a complete account takeover. The toy curve is tiny (group order 7, 9 qubits) because secp256k1 (order ≈2²⁵⁶) would need thousands of fault-tolerant logical qubits that do not exist today — which is exactly why real keys are safe *now* and the migration must finish *before* that hardware arrives.
+---
+
+## Dimension by dimension
+
+### 1. Size — Falcon wins, and it's not subtle
+
+A blockchain pays for every byte forever. Every signature is written to the block log on every node, relayed to every peer, and (today) stored until the transaction expires. So signature size is the single most important property for a chain, and the full report shows **bandwidth — not CPU — is the binding constraint** on post-quantum throughput.
+
+Falcon-512 puts just **1,563 bytes** on the wire per signer, versus 3,732 for ML-DSA-44 and 5,261 for ML-DSA-65. That compounds into real infrastructure differences:
+
+- A 256 KiB block holds **~132 Falcon transactions** but only ~61 ML-DSA-44 or ~44 ML-DSA-65.
+- All-Falcon block-log growth is **~49 GB/year**, less than half of ML-DSA-44's ~112 GB and under a third of ML-DSA-65's ~154 GB.
+
+If size were the only axis, Falcon would be the obvious answer. It isn't.
+
+### 2. Security margin — ML-DSA-65 is the most conservative
+
+NIST categories rank the claimed strength:
+
+- **Falcon-512 → level 1** (roughly AES-128 / 128-bit).
+- **ML-DSA-44 → level 2** (roughly the collision resistance of SHA-256).
+- **ML-DSA-65 → level 3** (roughly AES-192).
+
+For transaction keys, level 2 is already believed to resist both classical and quantum attack — it is not a weakness, it is a deliberate floor. Level 3 (ML-DSA-65) buys a hedge against *future* improvements in lattice cryptanalysis, which matters most for rarely-used, high-value **owner** keys. Level 1 (Falcon-512) is the thinnest margin of the three; acceptable, but not where you'd want your most valuable authority.
+
+### 3. Speed — a wash, and not the bottleneck anyway
+
+All three verify in well under a millisecond. Falcon verifies fastest (~15–40 µs); ML-DSA-44 is close behind; ML-DSA-65 is slowest but still trivial (BitShares measured 224 µs). A full post-quantum block validates in well under 3% of a 3-second block slot in every case. **CPU is never the limiting factor** — so speed does not break the tie. (Falcon's *signing* is both slow and the source of its biggest problem — see below.)
+
+### 4. Standardization and library support — ML-DSA wins decisively
+
+This is where Falcon falls out of contention for *near-term* use:
+
+- **ML-DSA (FIPS 204) was finalized in August 2024.** It ships natively in **OpenSSL 3.5+** (which Steem already links) and in AWS-LC, with FIPS-validated builds available.
+- **Falcon (FN-DSA, FIPS 206) is still not final as of late 2026.** Reports even disagree on whether a public draft exists; NIST has flagged it as the slowest of the PQC standards and advises against production deployment until the final standard publishes. There are no FIPS-validated FN-DSA modules.
+
+Building consensus-critical code on an unratified standard with no validated libraries is a risk a live chain should not take.
+
+### 5. Implementation safety — Falcon's structural weakness
+
+The reason FN-DSA is slow to standardize is the same reason it's dangerous to deploy: **Falcon signing relies on floating-point Gaussian sampling**, which is extremely hard to make constant-time. This is not theoretical:
+
+- **"Falcon Down" (2021)** was the first side-channel attack, recovering the *entire private key* from roughly 10,000 measurements by targeting floating-point multiplications in Falcon's FFT.
+- **Follow-up work (2024–2026)** shows that even the integer-emulated reference implementation can leak the key through tiny floating-point discrepancies, that the first "constant-time" sampler shipped with a distribution-biasing bug, and that leakage persists even in heavily compiler-optimized builds. Masking countermeasures remain "quite challenging" to apply.
+
+ML-DSA, by contrast, uses only integer and rejection-sampling arithmetic that is straightforward to implement in constant time. For software wallets — and *especially* for pure-JavaScript signers in browsers, which can't guarantee constant-time execution at all — this difference is decisive.
+
+---
+
+## The verdict for Steem
+
+**Use ML-DSA-44 for the common roles now. Reserve ML-DSA-65 for high-value owner keys. Keep Falcon-512 as a future option for one narrow job.**
+
+1. **ML-DSA-44 — the default, for active/posting/memo and most transactions.** It is standardized, in OpenSSL today, safe to implement in constant time, and its level-2 margin is ample for transaction keys. Its only downside — larger signatures than Falcon — is manageable at Steem's traffic once witnesses vote the block size up to ≥256 KiB.
+
+2. **ML-DSA-65 — opt-in for the owner role.** Owner keys are rarely used but protect everything, so the extra bytes almost never hit the wire while the level-3 margin is most valuable there. The commitment-key design (a 33-byte on-chain commitment regardless of algorithm) makes this switchable by a single algorithm tag, with no change to any chain structure.
+
+3. **Falcon-512 — not now, but the best candidate *later* for witness block signatures.** Witness signatures are produced by a small, controlled set of operators on servers (not browsers), where its tiny signature would save ~50 MB/day of block-log and its signing side-channels are easier to contain. But only *after* FIPS 206 is finalized and vetted, constant-time libraries exist, and the sampler side-channel story is settled. Today it fails the standardization and safety tests.
+
+The deciding principle: **for a live chain, "smallest" loses to "standardized, available, and safe to implement."** Falcon is smallest; ML-DSA-44 is shippable. Ship ML-DSA-44.
 
 ---
 
 ## Read the full report
 
-The complete study — every aspect of the migration, sizing anchored on a 24-hour live-chain measurement, a review of BitShares' post-quantum PR #2869 as prior art, the full attack demonstration, a file-by-file inventory of elliptic-curve use, the roadmap, and what cannot be covered — is here:
+Full sizing (anchored on a 24-hour live-chain measurement), the commitment-key design, the migration path for every kind of user, node-operator costs, a review of BitShares' post-quantum PR as prior art, and a working toy-scale attack demonstration:
 
 **→ [docs/pq-migration/PQ-MIGRATION.md](https://github.com/blazeapps007/steem/blob/PostQuantum/docs/pq-migration/PQ-MIGRATION.md)**
+
+---
+
+### Sources
+
+- Algorithm sizes and security levels: NIST FIPS 203/204/205 (final, Aug 2024); FIPS 206 (FN-DSA) draft.
+- FN-DSA / FIPS 206 status: [NIST PQC Standardization (Wikipedia)](https://en.wikipedia.org/wiki/NIST_Post-Quantum_Cryptography_Standardization), [What Is FN-DSA (FALCON, FIPS 206)? — Encryption Consulting](https://www.encryptionconsulting.com/education-center/fn-dsa-fips-206/), [Falcon / FN-DSA — lattices.io](https://www.lattices.io/dev/falcon).
+- Falcon side channels: ["Falcon Down" — NIST CSRC presentation](https://csrc.nist.gov/presentations/2022/falcon-down), [IACR ePrint 2021/772](https://eprint.iacr.org/2021/772), [IACR ePrint 2024/1709](https://eprint.iacr.org/2024/1709.pdf), [IACR ePrint 2026/2124](https://eprint.iacr.org/2026/2124).
+- PQC library support survey: [A Survey of Post-Quantum Cryptography Support in Cryptographic Libraries (arXiv 2508.16078)](https://arxiv.org/pdf/2508.16078).
+- Steem-specific costs: the full report (linked above), §4.2–§4.5 and §8.
 
 *A research document. Code was read, not changed; no Steem source file was modified.*
