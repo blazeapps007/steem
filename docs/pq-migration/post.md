@@ -1,6 +1,6 @@
-# ML-DSA-44 vs Falcon-512 vs ML-DSA-65: Which Post-Quantum Signature Should Steem Use?
+# ML-DSA-44 vs Falcon-512 vs ML-DSA-65: Which Post-Quantum Signature Should We Use?
 
-*A companion to the full Steem post-quantum migration report. Short version: for signing Steem transactions today, **ML-DSA-44 wins** — not because it is the smallest or the strongest, but because it is the only one of the three that is standardized, implemented in the libraries Steem already links, and safe to build in constant time. Here is the full reasoning, with the numbers measured against live Steem traffic.*
+*A companion to our full post-quantum migration report. I'm writing this as a Steem witness, proposing to fellow witnesses and the wider community which signature scheme we should move to. Short version: for signing our transactions today, **ML-DSA-44 is the one we should pick** — not because it is the smallest or the strongest, but because it is the only one of the three that is standardized, implemented in the libraries we already link, and safe to build in constant time. Here is the full reasoning, with the numbers measured against our own live chain traffic.*
 
 ---
 
@@ -12,13 +12,13 @@ All three are lattice signature schemes picked by NIST's post-quantum competitio
 - **Falcon-512** (FN-DSA, FIPS 206, formerly Falcon) — the smallest signatures of the three, but the hardest to implement safely. NIST security level 1.
 - **ML-DSA-65** (FIPS 204, formerly Dilithium-3) — the conservative, higher-margin ML-DSA set. NIST security level 3.
 
-The question "which is better" has no single answer — it depends on whether you optimise for **bytes on the chain**, **security margin**, or **safe, available implementations**. For a live blockchain all three matter, so this post weighs each.
+"Which is better" has no single answer — it depends on whether we optimise for **bytes on our chain**, **security margin**, or **safe, available implementations**. For a live chain like ours all three matter, so let's weigh each.
 
 ---
 
 ## The one table that decides it
 
-Sizes are from the FIPS standards [published]. The Steem-specific rows are computed in the full report against a 24-hour live-chain measurement (average transaction 423 B, ~55,950 tx/day, 1.026 signatures/tx).
+Sizes are from the FIPS standards [published]. The Steem-specific rows are computed in our full report against a 24-hour measurement of our own chain (average transaction 423 B, ~55,950 tx/day, 1.026 signatures/tx).
 
 | | **Falcon-512** | **ML-DSA-44** ✅ | **ML-DSA-65** |
 |---|---|---|---|
@@ -36,7 +36,7 @@ Sizes are from the FIPS standards [published]. The Steem-specific rows are compu
 | In OpenSSL 3.5 / AWS-LC? | ❌ No | ✅ **Yes** | ✅ Yes |
 | Safe in constant time? | ❌ Hard (float side channels) | ✅ **Yes** | ✅ Yes |
 
-On pure size Falcon wins by a mile. On the rows that decide whether you can **ship it safely in 2026**, ML-DSA-44 wins. Those bottom three rows are why this is not close.
+On pure size Falcon wins by a mile. On the rows that decide whether we can **ship it safely in 2026**, ML-DSA-44 wins. Those bottom three rows are why this is not close.
 
 ---
 
@@ -44,14 +44,14 @@ On pure size Falcon wins by a mile. On the rows that decide whether you can **sh
 
 ### 1. Size — Falcon wins, and it's not subtle
 
-A blockchain pays for every byte forever. Every signature is written to the block log on every node, relayed to every peer, and (today) stored until the transaction expires. So signature size is the single most important property for a chain, and the full report shows **bandwidth — not CPU — is the binding constraint** on post-quantum throughput.
+Our chain pays for every byte forever. Every signature is written to the block log on every node we run, relayed to every peer, and (today) stored until the transaction expires. So signature size is the single most important property for us, and the full report shows **bandwidth — not CPU — is the binding constraint** on our post-quantum throughput.
 
-Falcon-512 puts just **1,563 bytes** on the wire per signer, versus 3,732 for ML-DSA-44 and 5,261 for ML-DSA-65. That compounds into real infrastructure differences:
+Falcon-512 puts just **1,563 bytes** on the wire per signer, versus 3,732 for ML-DSA-44 and 5,261 for ML-DSA-65. That compounds into real differences for the nodes we operate:
 
 - A 256 KiB block holds **~132 Falcon transactions** but only ~61 ML-DSA-44 or ~44 ML-DSA-65.
 - All-Falcon block-log growth is **~49 GB/year**, less than half of ML-DSA-44's ~112 GB and under a third of ML-DSA-65's ~154 GB.
 
-If size were the only axis, Falcon would be the obvious answer. It isn't.
+If size were the only axis, Falcon would be our obvious answer. It isn't.
 
 ### 2. Security margin — ML-DSA-65 is the most conservative
 
@@ -61,49 +61,51 @@ NIST categories rank the claimed strength:
 - **ML-DSA-44 → level 2** (roughly the collision resistance of SHA-256).
 - **ML-DSA-65 → level 3** (roughly AES-192).
 
-For transaction keys, level 2 is already believed to resist both classical and quantum attack — it is not a weakness, it is a deliberate floor. Level 3 (ML-DSA-65) buys a hedge against *future* improvements in lattice cryptanalysis, which matters most for rarely-used, high-value **owner** keys. Level 1 (Falcon-512) is the thinnest margin of the three; acceptable, but not where you'd want your most valuable authority.
+For our transaction keys, level 2 is already believed to resist both classical and quantum attack — it is not a weakness, it is a deliberate floor. Level 3 (ML-DSA-65) buys a hedge against *future* improvements in lattice cryptanalysis, which matters most for our rarely-used, high-value **owner** keys. Level 1 (Falcon-512) is the thinnest margin of the three; acceptable, but not where we'd want our most valuable authority.
 
-### 3. Speed — a wash, and not the bottleneck anyway
+### 3. Speed — a wash, and not our bottleneck anyway
 
-All three verify in well under a millisecond. Falcon verifies fastest (~15–40 µs); ML-DSA-44 is close behind; ML-DSA-65 is slowest but still trivial (BitShares measured 224 µs). A full post-quantum block validates in well under 3% of a 3-second block slot in every case. **CPU is never the limiting factor** — so speed does not break the tie. (Falcon's *signing* is both slow and the source of its biggest problem — see below.)
+All three verify in well under a millisecond. Falcon verifies fastest (~15–40 µs); ML-DSA-44 is close behind; ML-DSA-65 is slowest but still trivial (BitShares measured 224 µs). A full post-quantum block validates in well under 3% of our 3-second block slot in every case. **CPU is never our limiting factor** — so speed does not break the tie. (Falcon's *signing* is both slow and the source of its biggest problem — see below.)
 
 ### 4. Standardization and library support — ML-DSA wins decisively
 
-This is where Falcon falls out of contention for *near-term* use:
+This is where Falcon falls out of contention for anything we'd ship *near-term*:
 
-- **ML-DSA (FIPS 204) was finalized in August 2024.** It ships natively in **OpenSSL 3.5+** (which Steem already links) and in AWS-LC, with FIPS-validated builds available.
+- **ML-DSA (FIPS 204) was finalized in August 2024.** It ships natively in **OpenSSL 3.5+** (which we already link) and in AWS-LC, with FIPS-validated builds available.
 - **Falcon (FN-DSA, FIPS 206) is still not final as of late 2026.** Reports even disagree on whether a public draft exists; NIST has flagged it as the slowest of the PQC standards and advises against production deployment until the final standard publishes. There are no FIPS-validated FN-DSA modules.
 
-Building consensus-critical code on an unratified standard with no validated libraries is a risk a live chain should not take.
+Building our consensus-critical code on an unratified standard with no validated libraries is a risk we should not take.
 
 ### 5. Implementation safety — Falcon's structural weakness
 
-The reason FN-DSA is slow to standardize is the same reason it's dangerous to deploy: **Falcon signing relies on floating-point Gaussian sampling**, which is extremely hard to make constant-time. This is not theoretical:
+The reason FN-DSA is slow to standardize is the same reason it's dangerous for us to deploy: **Falcon signing relies on floating-point Gaussian sampling**, which is extremely hard to make constant-time. This is not theoretical:
 
 - **"Falcon Down" (2021)** was the first side-channel attack, recovering the *entire private key* from roughly 10,000 measurements by targeting floating-point multiplications in Falcon's FFT.
 - **Follow-up work (2024–2026)** shows that even the integer-emulated reference implementation can leak the key through tiny floating-point discrepancies, that the first "constant-time" sampler shipped with a distribution-biasing bug, and that leakage persists even in heavily compiler-optimized builds. Masking countermeasures remain "quite challenging" to apply.
 
-ML-DSA, by contrast, uses only integer and rejection-sampling arithmetic that is straightforward to implement in constant time. For software wallets — and *especially* for pure-JavaScript signers in browsers, which can't guarantee constant-time execution at all — this difference is decisive.
+ML-DSA, by contrast, uses only integer and rejection-sampling arithmetic that is straightforward to implement in constant time. For the software wallets our users run — and *especially* for the pure-JavaScript signers in browsers, which can't guarantee constant-time execution at all — this difference is decisive.
 
 ---
 
-## The verdict for Steem
+## What I'm proposing we do
 
 **Use ML-DSA-44 for the common roles now. Reserve ML-DSA-65 for high-value owner keys. Keep Falcon-512 as a future option for one narrow job.**
 
-1. **ML-DSA-44 — the default, for active/posting/memo and most transactions.** It is standardized, in OpenSSL today, safe to implement in constant time, and its level-2 margin is ample for transaction keys. Its only downside — larger signatures than Falcon — is manageable at Steem's traffic once witnesses vote the block size up to ≥256 KiB.
+1. **ML-DSA-44 — our default, for active/posting/memo and most transactions.** It is standardized, in OpenSSL today, safe to implement in constant time, and its level-2 margin is ample for transaction keys. Its only downside — larger signatures than Falcon — is manageable at our traffic once we vote the block size up to ≥256 KiB. That block-size vote is ours to make, and it's the one coordination step this whole plan depends on.
 
-2. **ML-DSA-65 — opt-in for the owner role.** Owner keys are rarely used but protect everything, so the extra bytes almost never hit the wire while the level-3 margin is most valuable there. The commitment-key design (a 33-byte on-chain commitment regardless of algorithm) makes this switchable by a single algorithm tag, with no change to any chain structure.
+2. **ML-DSA-65 — opt-in for the owner role.** Owner keys are rarely used but protect everything, so the extra bytes almost never hit the wire while the level-3 margin is most valuable there. The commitment-key design (a 33-byte on-chain commitment regardless of algorithm) lets us switch this by a single algorithm tag, with no change to any chain structure.
 
-3. **Falcon-512 — not now, but the best candidate *later* for witness block signatures.** Witness signatures are produced by a small, controlled set of operators on servers (not browsers), where its tiny signature would save ~50 MB/day of block-log and its signing side-channels are easier to contain. But only *after* FIPS 206 is finalized and vetted, constant-time libraries exist, and the sampler side-channel story is settled. Today it fails the standardization and safety tests.
+3. **Falcon-512 — not now, but the best candidate *later* for our own witness block signatures.** We witnesses produce block signatures from a small, controlled set of servers (not browsers), where Falcon's tiny signature would save us ~50 MB/day of block-log and its signing side-channels are easier for us to contain. But only *after* FIPS 206 is finalized and vetted, constant-time libraries exist, and the sampler side-channel story is settled. Today it fails the standardization and safety tests, so we hold it in reserve.
 
-The deciding principle: **for a live chain, "smallest" loses to "standardized, available, and safe to implement."** Falcon is smallest; ML-DSA-44 is shippable. Ship ML-DSA-44.
+The deciding principle: **for a live chain like ours, "smallest" loses to "standardized, available, and safe to implement."** Falcon is smallest; ML-DSA-44 is what we can ship. So let's ship ML-DSA-44.
+
+I'd welcome other witnesses and devs to pressure-test these numbers against your own nodes and poke holes in the reasoning — the full report has everything you need to reproduce them.
 
 ---
 
 ## Read the full report
 
-Full sizing (anchored on a 24-hour live-chain measurement), the commitment-key design, the migration path for every kind of user, node-operator costs, a review of BitShares' post-quantum PR as prior art, and a working toy-scale attack demonstration:
+Full sizing (anchored on a 24-hour measurement of our chain), the commitment-key design, the migration path for every kind of user, the costs for those of us running nodes, a review of BitShares' post-quantum PR as prior art, and a working toy-scale attack demonstration:
 
 **→ [docs/pq-migration/PQ-MIGRATION.md](https://github.com/blazeapps007/steem/blob/PostQuantum/docs/pq-migration/PQ-MIGRATION.md)**
 
